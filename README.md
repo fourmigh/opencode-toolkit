@@ -1,0 +1,153 @@
+# opencode-toolkit
+
+给 [OpenCode](https://opencode.ai) 用的跨平台全局工具集（macOS / Windows，Python 3.9+，仅标准库、零依赖）。
+
+每个工具由两部分组成：`tools/<name>.py`（可独立在终端运行的引擎）和 `commands/<name>.md`（OpenCode 里的 `/<name>` 命令模板）。安装一次，所有仓库共享。
+
+## 工具列表
+
+| 命令 | 工具 | 说明 |
+|---|---|---|
+| `/ship` | `tools/ship.py` | 一条命令完成提交并推送：检查改动 → 跑仓库检查（`.ship/check.py`）→ 生成提交信息 → `git add -A` → commit → fetch/rebase → push |
+
+## 安装
+
+要求：Python 3.9+、Git、已安装 OpenCode。
+
+```bash
+git clone https://github.com/fourmigh/opencode-toolkit.git
+cd opencode-toolkit
+python3 install.py        # macOS / Linux
+python install.py         # Windows（或 py -3 install.py）
+```
+
+安装器会把工具装进 OpenCode 的全局配置目录：
+
+| 内容 | 位置 |
+|---|---|
+| 命令 | `~/.config/opencode/commands/<name>.md`（Windows 也是 `%USERPROFILE%\.config\opencode\commands\`） |
+| 工具 | `~/.config/opencode/tools/<name>.py` |
+
+- macOS / Linux 默认把工具文件**软链接**到本仓库，`git pull` 后立即生效；`--copy` 可改为复制。
+- Windows 默认复制（避免软链接权限问题）；`--link` 可尝试软链接。
+- 命令文件会写入当前解释器和工具脚本的绝对路径，安装后不依赖 PATH 或 shell 的 `~` 展开。
+- 更新方式：`git pull` 后重新运行 `python install.py`（改了命令模板或 `--copy` 模式时必须重跑）。
+- 卸载：`python install.py --uninstall`（只移除本工具集装进去的文件，不碰 `service.json` 等其它配置）。
+
+## /ship 用法
+
+在 OpenCode 里（仓库根目录或任意子目录）输入：
+
+```text
+/ship 快手打卡助手任务流程与计数任务支持
+```
+
+或省略说明，让 AI 根据 diff 总结：
+
+```text
+/ship
+```
+
+AI 会先看 `git status` / `git diff` 和最近提交风格，生成一条中文提交信息（首行概括，必要时正文用列表），再调用 `ship.py`。脚本负责真正碰 git 的部分。
+
+也可以不经过 AI，直接在终端运行引擎：
+
+```bash
+# macOS / Linux（安装后）
+python3 ~/.config/opencode/tools/ship.py -m "完善 xxx 功能"
+python3 ~/.config/opencode/tools/ship.py --dry-run -m "预览提交信息"
+python3 ~/.config/opencode/tools/ship.py --message-file /tmp/commit-msg.txt
+
+# Windows
+python "%USERPROFILE%\.config\opencode\tools\ship.py" -m "完善 xxx 功能"
+```
+
+### ship.py 选项
+
+| 选项 | 说明 |
+|---|---|
+| `-m, --message <文本>` | 提交信息，可多行。 |
+| `--message-file <文件>` | 从 UTF-8 文件读取提交信息，避免 shell 引号/换行转义问题。 |
+| `--dry-run` | 只显示改动文件、将运行的检查和提交信息；不暂存、不提交、不推送。 |
+| `--skip-checks` | 跳过 `.ship/check.py`。 |
+| `--branch <名称>` | 要求当前分支必须等于该名称，否则中止。默认不限制，推当前分支。 |
+| `--remote <名称>` | 远端名，默认 `origin`。 |
+| `--no-push` | 只做本地提交，不 fetch/rebase/push。 |
+| `--max-file-mb <数字>` | 单文件大小上限，默认 10 MiB。 |
+
+### 安全保障
+
+脚本会在提交前中止并保持工作区不变，当出现以下情况：
+
+- 处于 merge / rebase / cherry-pick / revert 过程中，或存在未解决冲突
+- detached HEAD；或 `--branch` 与当前分支不符
+- 没有改动；缺少提交信息
+- 发现不应提交的文件：`keystore/`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.mobileprovision`、`*.p8`、`*.apk`/`*.aab`/`*.ipa`、模型文件（`*.onnx`/`*.litertlm`/`*.gguf`/`*.safetensors` 等）、`.env`（模板 `.env.example` 等除外）、`local.properties`、`node_modules/`、`__pycache__/`、`.venv/`、`.gradle/`、`id_rsa*` 等私钥、`.DS_Store`/`Thumbs.db`、超大文件
+- 仓库检查 `.ship/check.py` 返回非 0（此时未暂存、未提交、未推送）
+
+提交后：`git fetch <remote>` → 本地落后则 `git rebase`（冲突会自动 `git rebase --abort` 并保留本地提交，提示手动处理）→ `git push --set-upstream <remote> HEAD:<分支>`。推送被远端拒绝时会重新同步再试一次；**任何情况下都不会 force push、不会跳过 hooks**。
+
+## 仓库检查钩子 `.ship/check.py`
+
+在任意仓库根目录放一个 `.ship/check.py`（Python 3.9+）即可接入自己的测试/构建门槛，随仓库一起版本管理，macOS 和 Windows 共用同一份。存在时脚本会在 `git add` 之前运行它；退出码非 0 即中止提交。
+
+钩子通过环境变量获取上下文：
+
+| 环境变量 | 含义 |
+|---|---|
+| `SHIP_FILES_FILE` | JSON 文件路径，内容为改动文件的相对路径数组（UTF-8，含未跟踪文件） |
+| `SHIP_REPO_ROOT` | 仓库根目录绝对路径 |
+| `SHIP_BRANCH` | 当前分支名 |
+| `SHIP_DRY_RUN` | `"1"` 表示 `--dry-run`，钩子应只打印计划、不真正执行检查 |
+
+最小示例：
+
+```python
+# .ship/check.py
+import json, os, subprocess, sys
+from pathlib import Path
+
+files = json.loads(Path(os.environ["SHIP_FILES_FILE"]).read_text(encoding="utf-8"))
+print("改动文件：", files)
+if os.environ.get("SHIP_DRY_RUN") == "1":
+    print("将运行：python -m unittest")
+    sys.exit(0)
+sys.exit(subprocess.run([sys.executable, "-m", "unittest"]).returncode)
+```
+
+> `.ship/check.py` 相当于 Makefile / npm scripts：执行 `/ship` 会运行仓库里的这份脚本，请只在信任的仓库里使用。没有该文件的仓库只提示一次“跳过检查”后继续提交。
+
+## 目录结构
+
+```
+opencode-toolkit/
+├── commands/
+│   └── ship.md            # /ship 提示词模板（含 {{SHIP_CMD}} 占位符）
+├── tools/
+│   └── ship.py            # 提交推送引擎（可独立使用）
+├── install.py             # 跨平台安装/卸载器
+├── tests/
+│   └── test_ship.py       # 单元测试：临时 git 仓库 + bare 远程
+├── .ship/
+│   └── check.py           # 本仓库自己的检查：提交前跑单元测试
+└── .github/workflows/
+    └── test.yml           # macOS + Windows 双平台 CI
+```
+
+## 开发与测试
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载。
+
+### 新增工具
+
+1. 在 `tools/` 放独立可运行的 `<name>.py`（仅标准库，兼容 Python 3.9+ 与 Windows）。
+2. 在 `commands/` 放 `<name>.md`，在提示词里引用生成好的命令（占位符按需扩展 `install.py`）。
+3. 重新运行 `python install.py`；在 README 的工具列表登记。
+
+## License
+
+MIT
