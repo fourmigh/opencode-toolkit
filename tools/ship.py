@@ -9,6 +9,7 @@
   3. 运行仓库里的 .ship/check.py（如果存在）；失败则中止且不改动工作区
   4. git add -A -> git commit
   5. git fetch -> 落后时 rebase -> git push（无 upstream 时自动 -u），永不 force push
+  6. --retry-push：不重新提交，只对已有本地提交重试 fetch/rebase/push
 
 用法见 --help。
 """
@@ -342,7 +343,7 @@ def push_branch(root: Path, remote: str, branch: str) -> str:
             _show_process_failure(proc)
             raise ShipError(
                 f"git fetch {remote} 失败（网络或凭证问题）。提交已保留在本地；"
-                "解决网络/凭证后重新推送即可。"
+                "打开 VPN 或恢复网络后可运行 ship.py --retry-push 重试推送。"
             )
         has_remote_branch = git(root, "rev-parse", "--verify", "--quiet", remote_ref, check=False).returncode == 0
         if has_remote_branch:
@@ -363,7 +364,10 @@ def push_branch(root: Path, remote: str, branch: str) -> str:
             continue
         break
     print(last_err.strip(), file=sys.stderr)
-    raise ShipError("git push 失败，提交已保留在本地。请查看上方错误；如为远端新提交，手动 `git pull --rebase` 后重试。")
+    raise ShipError(
+        "git push 失败，提交已保留在本地。请查看上方错误；如为网络问题，"
+        "打开 VPN 后运行 ship.py --retry-push 重试推送；如为远端新提交，可先手动 `git pull --rebase` 后重试。"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +386,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--branch", help="要求当前分支必须等于该名称，否则中止。")
     parser.add_argument("--remote", default="origin", help="远端名称（默认 origin）。")
     parser.add_argument("--no-push", action="store_true", help="只提交到本地，不 fetch/rebase/push。")
+    parser.add_argument("--retry-push", action="store_true", help="不重新提交，只对已有本地提交重新 fetch/rebase/push（推送失败重试用）。")
     parser.add_argument("--max-file-mb", type=float, default=DEFAULT_MAX_FILE_MB, help=f"单文件大小上限，单位 MiB（默认 {DEFAULT_MAX_FILE_MB}）。")
     parser.add_argument("--version", action="version", version=f"ship {VERSION}")
     return parser.parse_args(argv)
@@ -398,6 +403,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         branch = current_branch(root)
         if args.branch and branch != args.branch:
             raise ShipError(f"当前分支是 {branch}，但要求 --branch {args.branch}，已中止。")
+
+        if args.retry_push:
+            if args.message or args.message_file or args.dry_run or args.no_push:
+                raise ShipError("--retry-push 不能与 -m/--message-file/--dry-run/--no-push 同时使用。")
+            ensure_remote(root, args.remote)
+            info(f"重试推送已有提交：{branch} → {args.remote}")
+            result = push_branch(root, args.remote, branch)
+            final_hash = git(root, "rev-parse", "--short", "HEAD").stdout.strip()
+            info(f"{result}（{final_hash}）")
+            return 0
+
         if not args.no_push:
             ensure_remote(root, args.remote)
 

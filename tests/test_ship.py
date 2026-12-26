@@ -242,6 +242,28 @@ class ShipTestCase(unittest.TestCase):
         self.assertEqual(self._commit_count(), 2)
         self.assertEqual(self._remote_head("main"), remote_before)
 
+    def test_retry_push_pushes_existing_commit_without_committing(self) -> None:
+        self._init_first_commit("初始")
+        self._write("a.txt", "local\n")
+        proc = self._ship("--no-push", "-m", "仅本地提交")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self._commit_count(), 2)
+        self._write("pending.txt", "未提交改动\n")
+
+        proc = self._ship("--retry-push")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("已推送到 origin/main", proc.stdout)
+        self.assertEqual(self._commit_count(), 2)
+        self.assertEqual(self._remote_head("main"), self._git(self.repo, "rev-parse", "HEAD").stdout.strip())
+        status = self._git(self.repo, "status", "--porcelain").stdout
+        self.assertIn("?? pending.txt", status)
+
+    def test_retry_push_rejects_commit_options(self) -> None:
+        self._init_first_commit()
+        proc = self._ship("--retry-push", "-m", "x")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--retry-push", proc.stderr)
+
     def test_behind_remote_is_rebased_then_pushed(self) -> None:
         self._init_first_commit("初始")
         other = self._make_other_clone()
@@ -285,6 +307,10 @@ class ShipTestCase(unittest.TestCase):
         self.assertIn("使用推荐提交信息", text)
         self.assertNotIn("只用首行", text)
         self.assertNotIn("取消提交", text)
+        self.assertIn("--retry-push", text)
+        self.assertIn("等待 VPN 就绪", text)
+        self.assertIn("已打开 VPN，重试推送", text)
+        self.assertIn("结束，不再推送", text)
         self.assertEqual(ship_py.read_bytes(), SHIP.read_bytes())
         install_text = install_md.read_text(encoding="utf-8")
         self.assertNotIn("{{INSTALL_CMD}}", install_text)

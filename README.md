@@ -74,6 +74,7 @@ python "%USERPROFILE%\.config\opencode\tools\ship.py" -m "完善 xxx 功能"
 | `--branch <名称>` | 要求当前分支必须等于该名称，否则中止。默认不限制，推当前分支。 |
 | `--remote <名称>` | 远端名，默认 `origin`。 |
 | `--no-push` | 只做本地提交，不 fetch/rebase/push。 |
+| `--retry-push` | 不重新提交，只对已有本地提交执行 fetch/rebase/push（推送失败后重试用）。 |
 | `--max-file-mb <数字>` | 单文件大小上限，默认 10 MiB。 |
 
 ### 安全保障
@@ -87,6 +88,8 @@ python "%USERPROFILE%\.config\opencode\tools\ship.py" -m "完善 xxx 功能"
 - 仓库检查 `.ship/check.py` 返回非 0（此时未暂存、未提交、未推送）
 
 提交后：`git fetch <remote>` → 本地落后则 `git rebase`（冲突会自动 `git rebase --abort` 并保留本地提交，提示手动处理）→ `git push --set-upstream <remote> HEAD:<分支>`。推送被远端拒绝时会重新同步再试一次；**任何情况下都不会 force push、不会跳过 hooks**。
+
+推送/fetch 因网络失败时，`/ship` 会提醒打开 VPN 并用 `question` 暂停等待：你确认“已打开 VPN，重试推送”后才运行 `ship.py --retry-push`（只推送已有本地提交，不重新提交）；再次失败会继续停住等你，只有选择“结束，不再推送”才结束，关闭弹窗只会暂停等待、不会自动重试或结束。
 
 ## /install 用法
 
