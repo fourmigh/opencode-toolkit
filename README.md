@@ -9,7 +9,7 @@
 | 命令 | 工具 | 说明 |
 |---|---|---|
 | `/ship` | `tools/ship.py` | 一条命令完成提交并推送：检查改动 → 跑仓库检查（`.ship/check.py`）→ 生成提交信息 → `git add -A` → commit → fetch/rebase → push |
-| `/install` | `tools/install.py` | 构建并安装当前会话的项目：macOS 应用（`app.json`）调用 `AppInstaller.app` 安装到 `apps/` 并打开；Android 工程（Gradle wrapper）构建 APK、`adb install` 到设备并启动 |
+| `/install` | `tools/install.py` | 构建并安装当前会话的项目：macOS 应用（`app.json`）调用 `AppInstaller.app` 安装到 `apps/` 并打开；Android 工程（Gradle wrapper）构建 APK、`adb install` 到设备并启动；Web 单文件页面（`web.json` 或 `<项目名>.html`）可选构建后用系统默认浏览器打开 |
 
 ## 安装
 
@@ -123,6 +123,7 @@ python "%USERPROFILE%\.config\opencode\tools\ship.py" -m "完善 xxx 功能"
 /install release
 /install lite
 /install lite release clean
+/install Metro3D --no-open     # Web 项目：只构建，不打开浏览器
 ```
 
 也可以不经过 AI，直接在终端运行引擎：
@@ -135,6 +136,7 @@ python3 ~/.config/opencode/tools/install.py lite release clean --dry-run
 # 在工作区根目录或想装别的项目时，才在参数最前面写项目名/路径
 python3 ~/.config/opencode/tools/install.py KuaishouCheckIn release
 python3 ~/.config/opencode/tools/install.py YiTang lite
+python3 ~/.config/opencode/tools/install.py Metro3D --no-open
 
 # Windows
 python "%USERPROFILE%\.config\opencode\tools\install.py"
@@ -144,9 +146,15 @@ python "%USERPROFILE%\.config\opencode\tools\install.py"
 
 - 当前目录向上最近的目录里有 `app.json` → **macOS 应用**，调用根目录的 `AppInstaller.app/Contents/MacOS/AppInstaller --build <项目>`，构建成功写入 `apps/<AppName>.app` 后**默认 `open` 打开**（`--no-open` 关闭）；`AppInstaller.app` 不存在时会先运行 `app-installer/scripts/build.sh`。非 macOS 上会报错。
 - 有 `gradlew` / `gradlew.bat`（或嵌套的 `android/gradlew`）→ **Android 工程**：自动发现 JDK（`JAVA_HOME`、Android Studio JBR、macOS `java_home`、PATH）、Android SDK（`ANDROID_HOME` / `ANDROID_SDK_ROOT`、`local.properties` 的 `sdk.dir`、各平台默认目录）和 `adb`；支持 flavor（任务名 `assemble<Flavor><Debug|Release>`）、`release`、`clean`、`hooks/pre-build.sh`（Windows 为 `pre-build.bat`）；构建后确认设备在线，`adb install -r` 并用 `applicationId` 启动（`--no-launch` 关闭）。
+- 有 `web.json`，或根目录存在与目录同名的单文件页面 `<项目名>.html` → **Web 单文件页面**（如 `Metro3D/Metro3D.html`，不使用 `index.html` 约定）：
+  - `web.json`（可选，与 `app.json` 同级的项目清单）：`{"name": "Metro3D", "entry": "Metro3D.html", "build": ["{python}", "build.py"]}`。`entry` 缺省为 `<项目名>.html`（可写 `{project}` 代表项目名）；`build` 可选，字符串或数组，`{python}` 替换为当前解释器、`{project}` 替换为项目绝对路径、`{project_name}` 替换为项目名；
+  - 先执行 `build`（如有，失败即中止，不打开），确认入口文件存在后，用系统默认程序打开（macOS `open`、Windows `cmd /c start`、Linux `xdg-open`）；
+  - 单文件页面完全自包含、`file://` 直接可用，**不需要本地 HTTP 服务器，也没有 `--serve`**；支持 `--no-open`（只构建不打开）、`--dry-run`（只打印计划）；不支持 flavor、`release`、`clean`。
 - 设备选择：`--device <serial>`，或 `ADB_SERIAL` / `ANDROID_SERIAL` 环境变量；只有一台设备时自动选择；多台设备在终端里交互选择，非交互环境会列出设备并退出；没有设备时会尝试 adb mDNS 无线重连（兼容带空格的 mDNS 序列号）。
 - 无法判断项目（例如当前在仓库根目录）时，脚本会列出工作区可安装的项目并退出；`/install` 命令模板会用 OpenCode 的 `question` 工具弹**单选**让用户选项目，不会只发文字列表。
-- 项目确定后，`/install` 会用 `question` 工具弹**多选**列出可选参数（Android：`release`、`clean`、`--no-launch`、`--dry-run`；macOS：`--no-open`、`--dry-run`），有多个 flavor 时再单独弹一个 flavor 单选；已明确写在命令里的参数不会重复询问。多台 Android 设备时同样用单选弹设备序列号。
+- 可选参数用 `question` 弹**多选**：只输入 `/install`（或只写了项目名）且 JSON 的 `options` 非空时，弹出「构建选项」多选（Android：`release`、`clean`、`--no-launch`、`--dry-run`；macOS / Web：`--no-open`、`--dry-run`）。**第一项固定为“默认（不附加参数）”**——OpenCode 的 question 弹窗只有 `label` / `description`，不支持预选默认项、也不支持选项联动，而多选必须至少勾一项才能提交，所以默认项只能由用户点一下；只勾默认项 = 不附加任何参数，**同时勾了其它参数时忽略默认项**，以其它参数为准。命令模板在汇报时会提示本项目支持的可选参数。
+- 参数也可以直接写在命令里（如 `/install --no-open`、`/install release clean`、`/install Metro3D --dry-run`）：已经写明的参数原样采用，**不再弹「构建选项」多选**，想跳过弹窗就这样写。
+- 存在多个 flavor 且用户没指定 flavor 时，在同一个 `question` 调用里再弹一个 **单选**（`不指定` 为默认变体）；多台 Android 设备时同样用单选弹设备序列号。
 - 脚本提供只读的 `--choices` 选项（输出当前项目适用的参数与 flavor 的 JSON），供 `/install` 生成上述交互选项。
 
 ### install.py 选项
@@ -157,13 +165,13 @@ python "%USERPROFILE%\.config\opencode\tools\install.py"
 | `[flavor]` | Android 产品 flavor / 变体前缀，如 `lite`、`full`；第一个位置参数能对应到项目目录时视为项目名，否则视为 flavor。 |
 | `release` / `clean` | 构建 release（默认 debug）；先执行 Gradle `clean`。 |
 | `--device <serial>` | 指定 Android 设备。 |
-| `--dry-run` | 只打印将执行的 hook、Gradle、安装和启动步骤，不实际执行。 |
+| `--dry-run` | 只打印将执行的构建 / 安装 / 打开步骤，不实际执行。 |
 | `--no-launch` | Android 安装后不自动启动应用。 |
-| `--no-open` / `--open` | macOS 构建成功后不自动打开 / 打开（默认打开）。 |
-| `--list` | 列出当前工作区可安装的项目（Mac 应用显示 appName，Android 显示类型）。 |
+| `--no-open` / `--open` | macOS / Web 构建成功后不自动打开 / 打开（默认打开）。 |
+| `--list` | 列出当前工作区可安装的项目（Mac 应用显示 appName，Android 显示类型，Web 显示 `项目名 · 入口文件`）。 |
 | `--choices` | 以 JSON 输出当前项目适用的可选参数和检测到的 flavor（供 `/install` 交互选项使用）。 |
 
-> `/install` 的安全边界：Android 构建/安装失败、签名冲突或设备断开时直接报错退出，不绕过签名检查；macOS 分支完全复用 `AppInstaller.app` 的校验、临时目录替换和失败回滚逻辑。
+> `/install` 的安全边界：Android 构建/安装失败、签名冲突或设备断开时直接报错退出，不绕过签名检查；macOS 分支完全复用 `AppInstaller.app` 的校验、临时目录替换和失败回滚逻辑；Web 分支构建失败或入口缺失时直接报错，不会打开浏览器。
 
 ## 仓库检查钩子 `.ship/check.py`
 
@@ -204,14 +212,14 @@ opencode-toolkit/
 │   └── install.md         # /install 提示词模板（含 {{INSTALL_CMD}} 占位符）
 ├── tools/
 │   ├── ship.py            # 提交推送引擎（可独立使用）
-│   └── install.py         # 构建安装引擎（Mac 应用 / Android，可独立使用）
+│   └── install.py         # 构建安装引擎（Mac 应用 / Android / Web 单文件页面，可独立使用）
 ├── install.py             # 跨平台安装/卸载器
 ├── install.sh             # 一键引导安装（macOS / Linux）
 ├── install.ps1            # 一键引导安装（Windows PowerShell）
 ├── install.bat            # Windows 双击入口（调用 install.ps1）
 ├── tests/
 │   ├── test_ship.py       # ship 与工具集安装器测试
-│   ├── test_install.py    # install 引擎测试（假 adb/gradle 工具链）
+│   ├── test_install.py    # install 引擎测试（假 adb/gradle 工具链、Web 单文件项目）
 │   └── test_bootstrap.py  # 一键引导脚本测试（本地临时 Git 仓库）
 ├── .ship/
 │   └── check.py           # 本仓库自己的检查：提交前跑单元测试
@@ -225,7 +233,7 @@ opencode-toolkit/
 python3 -m unittest discover -s tests -v
 ```
 
-测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`；以及 `install.sh` / `install.ps1` / `install.bat` 的克隆安装、更新、卸载和错误目录保护。
+测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`；以及 Web 单文件项目识别（`<项目名>.html` / `web.json`，只有 `index.html` 不算）、`--choices` / `--list`、`--dry-run` 不构建不打开、`web.json` 构建命令替换、构建后打开与 `--no-open`、构建失败中止、入口缺失 / 非法清单 / 入口越界报错、拒绝 Android 专用参数、各平台打开命令；以及 `install.sh` / `install.ps1` / `install.bat` 的克隆安装、更新、卸载和错误目录保护。
 
 ### 新增工具
 

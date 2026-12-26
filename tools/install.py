@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install - 构建并安装当前项目（macOS 应用 / Android 应用，opencode-toolkit 工具之一）。
+"""install - 构建并安装当前项目（macOS 应用 / Android 应用 / Web 单文件页面，opencode-toolkit 工具之一）。
 
 只使用 Python 标准库，支持 macOS / Windows / Linux，Python 3.9+。
 
@@ -10,6 +10,8 @@
   - 会话当前目录有 app.json：调用根目录 AppInstaller.app 构建到 apps/，成功后默认打开。
   - 会话当前目录有 gradlew / gradlew.bat（或 android/gradlew）：Gradle 构建 APK，
     adb 安装到设备并启动（支持 flavor、clean、无线设备重连）。
+  - 会话当前目录有 web.json，或根目录有与目录同名的 <项目名>.html：Web 单文件页面，
+    可选执行 web.json 的 build 命令，然后用系统默认浏览器打开入口文件（离线可用，无需本地服务器）。
   - 也支持在终端直接运行；详细选项见 --help。
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -106,11 +109,89 @@ def is_android_project(path: Path) -> bool:
     return gradle_dir_has_wrapper(path) or gradle_dir_has_wrapper(path / "android")
 
 
+WEB_MANIFEST = "web.json"
+DEFAULT_WEB_ENTRY = "{project}.html"
+
+
+def raw_web_manifest(path: Path) -> Optional[Dict[str, object]]:
+    """读取 web.json；不存在返回 None，内容非法抛 InstallError。"""
+    manifest = path / WEB_MANIFEST
+    if not manifest.is_file():
+        return None
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InstallError(f"{path.name}/web.json 不是合法 JSON：{exc}") from exc
+    if not isinstance(data, dict):
+        raise InstallError(f"{path.name}/web.json 顶层必须是对象")
+    return data
+
+
+def is_web_project(path: Path) -> bool:
+    """根目录有 web.json，或存在与项目目录同名的单文件页面 <目录名>.html（不使用 index.html 约定）。"""
+    if not path.is_dir():
+        return False
+    if (path / WEB_MANIFEST).is_file():
+        return True
+    return (path / f"{path.name}.html").is_file()
+
+
+def web_display_name(project: Path, manifest: Optional[Dict[str, object]] = None) -> str:
+    if manifest is None:
+        try:
+            manifest = raw_web_manifest(project) or {}
+        except InstallError:
+            manifest = {}
+    name = manifest.get("name") if manifest else None
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return project.name
+
+
+def web_entry_rel(project: Path, manifest: Optional[Dict[str, object]]) -> str:
+    """入口相对路径：web.json 的 entry（{project} 可代表项目名），缺省为 <项目名>.html。"""
+    entry = manifest.get("entry") if manifest else None
+    if isinstance(entry, str) and entry.strip():
+        return entry.strip().replace("{project}", project.name)
+    return DEFAULT_WEB_ENTRY.replace("{project}", project.name)
+
+
+def web_build_command(project: Path, manifest: Dict[str, object]) -> Optional[List[str]]:
+    """web.json 的可选 build 命令：字符串或字符串数组；{python} -> 当前解释器，{project} -> 项目绝对路径。"""
+    build = manifest.get("build")
+    if build is None:
+        return None
+    if isinstance(build, str):
+        parts = shlex.split(build, posix=not IS_WINDOWS)
+    elif isinstance(build, list) and build and all(isinstance(x, str) for x in build):
+        parts = list(build)
+    else:
+        raise InstallError(f"{project.name}/web.json 的 build 必须是字符串或非空字符串数组。")
+    if not parts:
+        return None
+    return [
+        x.replace("{python}", sys.executable).replace("{project}", str(project)).replace("{project_name}", project.name)
+        for x in parts
+    ]
+
+
+def web_open_command(entry: Path) -> List[str]:
+    """按平台给出用系统默认程序打开 HTML 文件的命令。"""
+    target = str(entry)
+    if IS_WINDOWS:
+        return ["cmd", "/c", "start", "", target]
+    if sys.platform == "darwin":
+        return ["open", target]
+    return ["xdg-open", target]
+
+
 def detect_kind(path: Path) -> Optional[str]:
     if is_mac_project(path):
         return "mac"
     if is_android_project(path):
         return "android"
+    if is_web_project(path):
+        return "web"
     return None
 
 
@@ -195,14 +276,25 @@ def read_mac_app_name(project: Path) -> Optional[str]:
     return None
 
 
+def web_list_detail(project: Path) -> str:
+    """--list / 候选列表里 Web 项目的说明：项目名 · 入口文件。"""
+    try:
+        manifest = raw_web_manifest(project) or {}
+    except InstallError as exc:
+        return f"web.json 无效：{exc}"
+    return f"{web_display_name(project, manifest)} · {web_entry_rel(project, manifest)}"
+
+
 def format_candidates(cwd: Path) -> str:
     projects = list_workspace_projects(cwd)
     if not projects:
-        return "当前工作区没有可安装的项目（需要 app.json 或 gradlew / gradlew.bat）。"
+        return "当前工作区没有可安装的项目（需要 app.json、gradlew / gradlew.bat，或 web.json / <项目名>.html）。"
     lines = ["当前工作区可安装的项目："]
     for path, kind in projects:
         if kind == "mac":
             detail = read_mac_app_name(path) or "app.json"
+        elif kind == "web":
+            detail = web_list_detail(path)
         else:
             detail = "Gradle"
         lines.append(f"  - {path.name}（{detail}）")
@@ -229,7 +321,7 @@ def resolve_target(
     positionals: Sequence[str],
     cwd: Path,
 ) -> Tuple[Path, str, Optional[str]]:
-    """返回 (项目目录, 类型 mac/android, flavor)。无项目参数时从 cwd 向上推断。"""
+    """返回 (项目目录, 类型 mac/android/web, flavor)。无项目参数时从 cwd 向上推断。"""
     rest = list(positionals)
     explicit: Optional[Tuple[Path, str]] = None
     if rest:
@@ -802,6 +894,17 @@ def build_choices(project: Path, kind: str, flavor: Optional[str] = None) -> Dic
             {"value": "--dry-run", "label": "--dry-run", "description": "只预览将执行的步骤，不实际构建或安装"},
         ]
         flavors: List[str] = []
+    elif kind == "web":
+        try:
+            manifest = raw_web_manifest(project) or {}
+        except InstallError:
+            manifest = {}
+        display = web_display_name(project, manifest)
+        options = [
+            {"value": "--no-open", "label": "--no-open", "description": "只构建，不自动用浏览器打开页面"},
+            {"value": "--dry-run", "label": "--dry-run", "description": "只预览将执行的步骤，不实际构建或打开页面"},
+        ]
+        flavors = []
     else:
         options = [
             {"value": "release", "label": "release", "description": "构建 release 版本（默认 debug）"},
@@ -825,6 +928,66 @@ def format_size(size: int) -> str:
     if size >= 1024:
         return f"{size / 1024:.1f} KB"
     return f"{size} B"
+
+
+# ---------------------------------------------------------------------------
+# Web：单文件页面（构建可选，然后用系统默认浏览器打开，不需要本地服务器）
+# ---------------------------------------------------------------------------
+
+def install_web(project: Path, open_after: bool, dry_run: bool) -> int:
+    manifest = raw_web_manifest(project) or {}
+    name = web_display_name(project, manifest)
+    rel_entry = web_entry_rel(project, manifest)
+    entry = (project / rel_entry).resolve()
+    try:
+        entry.relative_to(project.resolve())
+    except ValueError as exc:
+        raise InstallError(f"web.json 的 entry 必须位于项目目录内：{rel_entry}") from exc
+    build_cmd = web_build_command(project, manifest)
+    open_cmd = web_open_command(entry)
+
+    info(f"项目：{name}（{project}）")
+    info("类型：Web 单文件页面（<项目名>.html，离线可直接打开，不需要 --serve）")
+    info(f"入口：{rel_entry}")
+    if build_cmd:
+        info(("[dry-run] 将执行构建：" if dry_run else "构建：") + " ".join(build_cmd))
+
+    if dry_run:
+        if not entry.is_file():
+            warn(f"入口文件当前不存在：{entry}（真实执行时会先构建；若构建后仍不存在将报错）")
+        if open_after:
+            info("[dry-run] 将用系统默认浏览器打开：" + " ".join(open_cmd))
+        else:
+            info("[dry-run] --no-open：构建后不打开页面")
+        info("[dry-run] 未执行构建、未打开页面。")
+        return 0
+
+    if build_cmd:
+        try:
+            proc = subprocess.run(build_cmd, cwd=str(project))
+        except OSError as exc:
+            raise InstallError(f"无法执行构建命令 {build_cmd[0]}：{exc}") from exc
+        if proc.returncode != 0:
+            raise InstallError(f"构建失败（退出码 {proc.returncode}），未打开页面。")
+
+    if not entry.is_file():
+        raise InstallError(f"找不到入口文件：{entry}（请确认 {rel_entry} 已构建/已提交，或修改 web.json 的 entry）。")
+
+    size = entry.stat().st_size
+    info(f"产物：{entry}（{format_size(size)}，单文件自包含）")
+    if not open_after:
+        info("已按 --no-open 跳过打开。")
+        return 0
+
+    try:
+        proc = subprocess.run(open_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+    except OSError as exc:
+        raise InstallError(f"无法调用 {open_cmd[0]} 打开页面：{exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip()
+        raise InstallError(f"打开页面失败（{open_cmd[0]} 退出码 {proc.returncode}）{('：' + detail) if detail else ''}")
+    info(f"已用系统默认浏览器打开：{entry}")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -962,7 +1125,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         description=(
             "构建并安装当前项目（opencode-toolkit /install 的引擎）。\n"
             "当前目录有 app.json 时调用 AppInstaller 安装到 apps/ 并打开；\n"
-            "有 Gradle wrapper 时构建 APK、安装到 Android 设备并启动。"
+            "有 Gradle wrapper 时构建 APK、安装到 Android 设备并启动；\n"
+            "有 web.json 或 <项目名>.html 时按 web.json 可选构建，然后用系统默认浏览器打开单文件页面。"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -970,6 +1134,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "  install.py                      # 当前会话项目，debug\n"
             "  install.py release clean        # 当前 Android 项目 release 并先 clean\n"
             "  install.py YiTang lite          # 指定项目 + flavor（或仅 lite 作为当前项目 flavor）\n"
+            "  install.py Metro3D --no-open    # Web 项目：只构建，不打开浏览器\n"
             "  install.py --device 192.168.1.23:37045\n"
             "  install.py --dry-run\n"
         ),
@@ -978,8 +1143,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--device", help="Android 设备序列号（也支持 ADB_SERIAL / ANDROID_SERIAL 环境变量）。")
     parser.add_argument("--dry-run", action="store_true", help="只显示将执行的构建/安装步骤，不实际执行。")
     parser.add_argument("--no-launch", action="store_true", help="Android 安装后不自动启动应用。")
-    parser.add_argument("--open", dest="open_after", action="store_true", default=True, help="macOS：构建成功后打开应用（默认）。")
-    parser.add_argument("--no-open", dest="open_after", action="store_false", help="macOS：构建成功后不自动打开应用。")
+    parser.add_argument("--open", dest="open_after", action="store_true", default=True, help="macOS / Web：构建成功后打开应用或页面（默认）。")
+    parser.add_argument("--no-open", dest="open_after", action="store_false", help="macOS / Web：构建成功后不自动打开。")
     parser.add_argument("--list", action="store_true", help="列出当前工作区可安装的项目。")
     parser.add_argument("--choices", action="store_true", help="以 JSON 输出当前项目适用的可选参数和 flavor（供 /install 生成交互选项）。")
     parser.add_argument("--version", action="version", version=f"install {VERSION}")
@@ -998,7 +1163,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(format_candidates(cwd), flush=True)
                 return 0
             for path, kind in projects:
-                detail = (read_mac_app_name(path) or "-") if kind == "mac" else "android"
+                if kind == "mac":
+                    detail = read_mac_app_name(path) or "-"
+                elif kind == "web":
+                    detail = web_list_detail(path)
+                else:
+                    detail = "android"
                 print(f"{path.name}\t{kind}\t{detail}", flush=True)
             return 0
 
@@ -1014,6 +1184,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if flavor:
                 raise InstallError(f"macOS 应用不支持 flavor 参数：{flavor}")
             return install_mac(project, args.open_after, args.dry_run)
+
+        if kind == "web":
+            if flavor:
+                raise InstallError(f"Web 项目不支持 flavor 参数：{flavor}（只支持 --no-open / --dry-run）")
+            if is_release or do_clean:
+                raise InstallError("Web 项目不支持 release / clean 参数（只支持 --no-open / --dry-run）")
+            return install_web(project, args.open_after, args.dry_run)
 
         return install_android(
             project,
