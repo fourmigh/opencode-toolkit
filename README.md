@@ -15,6 +15,29 @@
 
 要求：Python 3.9+、Git、已安装 OpenCode。
 
+### 一键安装 / 更新
+
+macOS / Linux 终端：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fourmigh/opencode-toolkit/main/install.sh | bash
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/fourmigh/opencode-toolkit/main/install.ps1 | iex
+```
+
+Windows 也可以直接运行仓库里的 `install.bat`。引导脚本会自动检查 Git/Python，把本仓库克隆到默认目录：
+
+- macOS / Linux：`~/.local/share/opencode-toolkit`
+- Windows：`%LOCALAPPDATA%\opencode-toolkit`
+
+已存在时执行 `git pull --ff-only` 更新，再调用 `install.py` 完成安装；以后重跑同一条命令即可更新。可用 `OPENCODE_TOOLKIT_DIR` 改仓库目录，`OPENCODE_TOOLKIT_REPO` 改仓库地址。
+
+### 手动安装
+
 ```bash
 git clone https://github.com/fourmigh/opencode-toolkit.git
 cd opencode-toolkit
@@ -32,7 +55,7 @@ python install.py         # Windows（或 py -3 install.py）
 - macOS / Linux 默认把工具文件**软链接**到本仓库，`git pull` 后立即生效；`--copy` 可改为复制。
 - Windows 默认复制（避免软链接权限问题）；`--link` 可尝试软链接。
 - 命令文件会写入当前解释器和工具脚本的绝对路径，安装后不依赖 PATH 或 shell 的 `~` 展开。
-- 更新方式：`git pull` 后重新运行 `python install.py`（改了命令模板或 `--copy` 模式时必须重跑）。
+- 更新方式：重跑一键安装命令，或手动 `git pull` 后重新运行 `python install.py`（改了命令模板或 `--copy` 模式时必须重跑）。
 - 卸载：`python install.py --uninstall`（只移除本工具集装进去的文件，不碰 `service.json` 等其它配置）。
 
 ## /ship 用法
@@ -183,9 +206,13 @@ opencode-toolkit/
 │   ├── ship.py            # 提交推送引擎（可独立使用）
 │   └── install.py         # 构建安装引擎（Mac 应用 / Android，可独立使用）
 ├── install.py             # 跨平台安装/卸载器
+├── install.sh             # 一键引导安装（macOS / Linux）
+├── install.ps1            # 一键引导安装（Windows PowerShell）
+├── install.bat            # Windows 双击入口（调用 install.ps1）
 ├── tests/
 │   ├── test_ship.py       # ship 与工具集安装器测试
-│   └── test_install.py    # install 引擎测试（假 adb/gradle 工具链）
+│   ├── test_install.py    # install 引擎测试（假 adb/gradle 工具链）
+│   └── test_bootstrap.py  # 一键引导脚本测试（本地临时 Git 仓库）
 ├── .ship/
 │   └── check.py           # 本仓库自己的检查：提交前跑单元测试
 └── .github/workflows/
@@ -198,7 +225,7 @@ opencode-toolkit/
 python3 -m unittest discover -s tests -v
 ```
 
-测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`。
+测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`；以及 `install.sh` / `install.ps1` / `install.bat` 的克隆安装、更新、卸载和错误目录保护。
 
 ### 新增工具
 
