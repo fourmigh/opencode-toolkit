@@ -22,6 +22,11 @@ from typing import List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent
 SHIP_PLACEHOLDER = "{{SHIP_CMD}}"
+INSTALL_PLACEHOLDER = "{{INSTALL_CMD}}"
+COMMAND_PLACEHOLDERS = {
+    "ship.md": SHIP_PLACEHOLDER,
+    "install.md": INSTALL_PLACEHOLDER,
+}
 
 
 def default_config_dir() -> Path:
@@ -45,9 +50,9 @@ def _can_run(cmd: List[str]) -> bool:
         return False
 
 
-def detect_ship_cmd(ship_path: Path) -> str:
-    """返回写进 ship.md 的完整命令前缀（Python 解释器 + ship.py 的绝对路径）。"""
-    quoted_script = f'"{ship_path}"'
+def detect_tool_cmd(script_path: Path) -> str:
+    """返回写进命令模板的完整命令前缀（Python 解释器 + 工具脚本的绝对路径）。"""
+    quoted_script = f'"{script_path}"'
     if os.name != "nt":
         # POSIX：直接使用当前运行安装器的解释器绝对路径（如 /usr/bin/python3）
         return f'"{sys.executable}" {quoted_script}'
@@ -59,6 +64,11 @@ def detect_ship_cmd(ship_path: Path) -> str:
         return f"py -3 {quoted_script}"
     # 兜底：绝对路径（PowerShell 下可能需要 & 前缀）
     return f'"{sys.executable}" {quoted_script}'
+
+
+def detect_ship_cmd(ship_path: Path) -> str:
+    """兼容旧调用：等价于 detect_tool_cmd。"""
+    return detect_tool_cmd(ship_path)
 
 
 def install(config_dir: Path, link: bool) -> int:
@@ -74,8 +84,10 @@ def install(config_dir: Path, link: bool) -> int:
     tools_dst.mkdir(parents=True, exist_ok=True)
     commands_dst.mkdir(parents=True, exist_ok=True)
 
-    ship_path = tools_dst / "ship.py"
-    ship_cmd = detect_ship_cmd(ship_path)
+    tool_cmds = {
+        name: detect_tool_cmd(tools_dst / f"{name[:-3]}.py")
+        for name in COMMAND_PLACEHOLDERS
+    }
 
     tool_files = sorted(tools_src.glob("*.py"))
     command_files = sorted(commands_src.glob("*.md"))
@@ -102,17 +114,21 @@ def install(config_dir: Path, link: bool) -> int:
     for src in command_files:
         dest = commands_dst / src.name
         text = src.read_text(encoding="utf-8")
-        if src.name == "ship.md":
-            text = text.replace(SHIP_PLACEHOLDER, ship_cmd)
+        placeholder = COMMAND_PLACEHOLDERS.get(src.name)
+        if placeholder:
+            text = text.replace(placeholder, tool_cmds[src.name])
         _remove_existing(dest)
         with open(dest, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         print(f"[install] 命令    {dest}")
 
     print()
-    print(f"[install] 完成。提交命令前缀：{ship_cmd}")
-    print("[install] 在 OpenCode 里输入 /ship 功能说明 即可使用；")
-    print(f"[install] 终端直跑：{ship_cmd} --help")
+    print("[install] 完成。")
+    for name in sorted(tool_cmds):
+        print(f"[install] 命令前缀：{tool_cmds[name]}")
+    print("[install] 在 OpenCode 里输入 /ship 功能说明 或 /install 即可使用；")
+    print(f"[install] 终端直跑：{tool_cmds['ship.md']} --help")
+    print(f"[install]          {tool_cmds['install.md']} --help")
     print("[install] 修改仓库后重新运行 python install.py 即可更新。")
     return 0
 

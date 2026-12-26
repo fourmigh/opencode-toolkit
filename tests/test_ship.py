@@ -270,18 +270,29 @@ class ShipTestCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         ship_md = cfg / "commands" / "ship.md"
         ship_py = cfg / "tools" / "ship.py"
+        install_md = cfg / "commands" / "install.md"
+        install_py = cfg / "tools" / "install.py"
         self.assertTrue(ship_md.is_file())
         self.assertTrue(ship_py.is_file())
+        self.assertTrue(install_md.is_file())
+        self.assertTrue(install_py.is_file())
         text = ship_md.read_text(encoding="utf-8")
         self.assertNotIn("{{SHIP_CMD}}", text)
         self.assertIn("ship.py", text)
         self.assertIn("$ARGUMENTS", text)
         self.assertEqual(ship_py.read_bytes(), SHIP.read_bytes())
+        install_text = install_md.read_text(encoding="utf-8")
+        self.assertNotIn("{{INSTALL_CMD}}", install_text)
+        self.assertIn("install.py", install_text)
+        self.assertIn("$ARGUMENTS", install_text)
+        self.assertEqual(install_py.read_bytes(), (REPO_ROOT / "tools" / "install.py").read_bytes())
 
         proc = run([sys.executable, str(INSTALL), "--uninstall", "--config-dir", str(cfg)], cwd=REPO_ROOT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(ship_md.exists())
         self.assertFalse(ship_py.exists())
+        self.assertFalse(install_md.exists())
+        self.assertFalse(install_py.exists())
         self.assertTrue((cfg / "service.json").exists())  # 不碰其它配置
 
 

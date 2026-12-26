@@ -9,6 +9,7 @@
 | 命令 | 工具 | 说明 |
 |---|---|---|
 | `/ship` | `tools/ship.py` | 一条命令完成提交并推送：检查改动 → 跑仓库检查（`.ship/check.py`）→ 生成提交信息 → `git add -A` → commit → fetch/rebase → push |
+| `/install` | `tools/install.py` | 构建并安装当前会话的项目：macOS 应用（`app.json`）调用 `AppInstaller.app` 安装到 `apps/` 并打开；Android 工程（Gradle wrapper）构建 APK、`adb install` 到设备并启动 |
 
 ## 安装
 
@@ -87,6 +88,54 @@ python "%USERPROFILE%\.config\opencode\tools\ship.py" -m "完善 xxx 功能"
 
 提交后：`git fetch <remote>` → 本地落后则 `git rebase`（冲突会自动 `git rebase --abort` 并保留本地提交，提示手动处理）→ `git push --set-upstream <remote> HEAD:<分支>`。推送被远端拒绝时会重新同步再试一次；**任何情况下都不会 force push、不会跳过 hooks**。
 
+## /install 用法
+
+在 OpenCode 里，会话所在目录就是项目目录，直接输入即可，不用写项目名：
+
+```text
+/install
+/install release
+/install lite
+/install lite release clean
+```
+
+也可以不经过 AI，直接在终端运行引擎：
+
+```bash
+# 会话在项目目录（或其子目录）里，自动向上识别项目
+python3 ~/.config/opencode/tools/install.py
+python3 ~/.config/opencode/tools/install.py lite release clean --dry-run
+
+# 在工作区根目录或想装别的项目时，才在参数最前面写项目名/路径
+python3 ~/.config/opencode/tools/install.py KuaishouCheckIn release
+python3 ~/.config/opencode/tools/install.py YiTang lite
+
+# Windows
+python "%USERPROFILE%\.config\opencode\tools\install.py"
+```
+
+### 自动识别规则
+
+- 当前目录向上最近的目录里有 `app.json` → **macOS 应用**，调用根目录的 `AppInstaller.app/Contents/MacOS/AppInstaller --build <项目>`，构建成功写入 `apps/<AppName>.app` 后**默认 `open` 打开**（`--no-open` 关闭）；`AppInstaller.app` 不存在时会先运行 `app-installer/scripts/build.sh`。非 macOS 上会报错。
+- 有 `gradlew` / `gradlew.bat`（或嵌套的 `android/gradlew`）→ **Android 工程**：自动发现 JDK（`JAVA_HOME`、Android Studio JBR、macOS `java_home`、PATH）、Android SDK（`ANDROID_HOME` / `ANDROID_SDK_ROOT`、`local.properties` 的 `sdk.dir`、各平台默认目录）和 `adb`；支持 flavor（任务名 `assemble<Flavor><Debug|Release>`）、`release`、`clean`、`hooks/pre-build.sh`（Windows 为 `pre-build.bat`）；构建后确认设备在线，`adb install -r` 并用 `applicationId` 启动（`--no-launch` 关闭）。
+- 设备选择：`--device <serial>`，或 `ADB_SERIAL` / `ANDROID_SERIAL` 环境变量；只有一台设备时自动选择；多台设备在终端里交互选择，非交互环境会列出设备并退出；没有设备时会尝试 adb mDNS 无线重连（兼容带空格的 mDNS 序列号）。
+- 无法判断项目（例如当前在仓库根目录）时，脚本会列出工作区可安装的项目并退出，让 AI 询问用户，不会乱猜。
+
+### install.py 选项
+
+| 选项 | 说明 |
+|---|---|
+| `[项目]` | 可选，默认取当前会话目录向上识别到的项目；只有想安装别的项目时才写。 |
+| `[flavor]` | Android 产品 flavor / 变体前缀，如 `lite`、`full`；第一个位置参数能对应到项目目录时视为项目名，否则视为 flavor。 |
+| `release` / `clean` | 构建 release（默认 debug）；先执行 Gradle `clean`。 |
+| `--device <serial>` | 指定 Android 设备。 |
+| `--dry-run` | 只打印将执行的 hook、Gradle、安装和启动步骤，不实际执行。 |
+| `--no-launch` | Android 安装后不自动启动应用。 |
+| `--no-open` / `--open` | macOS 构建成功后不自动打开 / 打开（默认打开）。 |
+| `--list` | 列出当前工作区可安装的项目（Mac 应用显示 appName，Android 显示类型）。 |
+
+> `/install` 的安全边界：Android 构建/安装失败、签名冲突或设备断开时直接报错退出，不绕过签名检查；macOS 分支完全复用 `AppInstaller.app` 的校验、临时目录替换和失败回滚逻辑。
+
 ## 仓库检查钩子 `.ship/check.py`
 
 在任意仓库根目录放一个 `.ship/check.py`（Python 3.9+）即可接入自己的测试/构建门槛，随仓库一起版本管理，macOS 和 Windows 共用同一份。存在时脚本会在 `git add` 之前运行它；退出码非 0 即中止提交。
@@ -122,12 +171,15 @@ sys.exit(subprocess.run([sys.executable, "-m", "unittest"]).returncode)
 ```
 opencode-toolkit/
 ├── commands/
-│   └── ship.md            # /ship 提示词模板（含 {{SHIP_CMD}} 占位符）
+│   ├── ship.md            # /ship 提示词模板（含 {{SHIP_CMD}} 占位符）
+│   └── install.md         # /install 提示词模板（含 {{INSTALL_CMD}} 占位符）
 ├── tools/
-│   └── ship.py            # 提交推送引擎（可独立使用）
+│   ├── ship.py            # 提交推送引擎（可独立使用）
+│   └── install.py         # 构建安装引擎（Mac 应用 / Android，可独立使用）
 ├── install.py             # 跨平台安装/卸载器
 ├── tests/
-│   └── test_ship.py       # 单元测试：临时 git 仓库 + bare 远程
+│   ├── test_ship.py       # ship 与工具集安装器测试
+│   └── test_install.py    # install 引擎测试（假 adb/gradle 工具链）
 ├── .ship/
 │   └── check.py           # 本仓库自己的检查：提交前跑单元测试
 └── .github/workflows/
@@ -140,7 +192,7 @@ opencode-toolkit/
 python3 -m unittest discover -s tests -v
 ```
 
-测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载。
+测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`。
 
 ### 新增工具
 
