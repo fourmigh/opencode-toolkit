@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -264,6 +265,69 @@ class AndroidHelpersTests(unittest.TestCase):
             (project / "app" / "build" / "outputs" / "apk").mkdir(parents=True)
             with self.assertRaises(install_tool.InstallError):
                 install_tool.find_apk(project, "release")
+
+    def test_list_flavors_kts_and_groovy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            _touch(
+                project / "app" / "build.gradle.kts",
+                "android {\n"
+                "    productFlavors {\n"
+                '        create("full") {\n'
+                '            dimension = "sdk"\n'
+                '            buildConfigField("boolean", "X", "true")\n'
+                "        }\n"
+                '        create("lite") {\n'
+                '            buildConfigField("boolean", "X", "false")\n'
+                "        }\n"
+                "    }\n"
+                "}\n",
+            )
+            self.assertEqual(install_tool.list_flavors(project), ["full", "lite"])
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            _touch(
+                project / "app" / "build.gradle",
+                "android {\n  productFlavors {\n    free {\n      applicationIdSuffix '.free'\n    }\n    paid {\n    }\n  }\n}\n",
+            )
+            self.assertEqual(install_tool.list_flavors(project), ["free", "paid"])
+
+    def test_cli_choices_android_with_flavors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _make_workspace(Path(tmp)) / "YiTang"
+            _touch(
+                project / "app" / "build.gradle.kts",
+                'android { defaultConfig { applicationId = "org.example.yitang" }\n'
+                '  productFlavors { create("full") {}; create("lite") {} }\n}\n',
+            )
+            proc = _run([sys.executable, str(INSTALL_TOOL), "--choices"], cwd=project)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["project"], "YiTang")
+            self.assertEqual(data["kind"], "android")
+            self.assertEqual(data["flavors"], ["full", "lite"])
+            values = [o["value"] for o in data["options"]]
+            self.assertEqual(values, ["release", "clean", "--no-launch", "--dry-run"])
+
+    def test_cli_choices_mac(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _make_workspace(Path(tmp)) / "eye-mouse"
+            proc = _run([sys.executable, str(INSTALL_TOOL), "--choices"], cwd=project)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["project"], "eye-mouse")
+            self.assertEqual(data["kind"], "mac")
+            self.assertEqual(data["flavors"], [])
+            self.assertEqual([o["value"] for o in data["options"]], ["--no-open", "--dry-run"])
+
+    def test_cli_choices_nested_android_uses_parent_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _make_workspace(Path(tmp)) / "WalletLoginDemo"
+            proc = _run([sys.executable, str(INSTALL_TOOL), "--choices"], cwd=project)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["project"], "WalletLoginDemo")
+            self.assertTrue(data["path"].endswith("WalletLoginDemo" + os.sep + "android"))
 
     def test_cli_dry_run_android(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

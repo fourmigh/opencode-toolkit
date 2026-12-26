@@ -285,6 +285,9 @@ class ShipTestCase(unittest.TestCase):
         self.assertNotIn("{{INSTALL_CMD}}", install_text)
         self.assertIn("install.py", install_text)
         self.assertIn("$ARGUMENTS", install_text)
+        self.assertIn("question", install_text)
+        self.assertIn("multiple", install_text)
+        self.assertIn("--choices", install_text)
         self.assertEqual(install_py.read_bytes(), (REPO_ROOT / "tools" / "install.py").read_bytes())
 
         proc = run([sys.executable, str(INSTALL), "--uninstall", "--config-dir", str(cfg)], cwd=REPO_ROOT)

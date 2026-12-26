@@ -747,6 +747,78 @@ def read_application_id(project_dir: Path) -> Optional[str]:
     return None
 
 
+def list_flavors(project_dir: Path) -> List[str]:
+    """从 app/build.gradle(.kts) 的 productFlavors 块里读取 flavor 名称（按声明顺序去重）。"""
+    flavors: List[str] = []
+    for filename in ("build.gradle.kts", "build.gradle"):
+        gradle_file = project_dir / "app" / filename
+        if not gradle_file.is_file():
+            continue
+        text = gradle_file.read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"productFlavors\s*\{", text)
+        if not match:
+            continue
+        start = match.end() - 1
+        depth = 0
+        end = len(text)
+        in_string: Optional[str] = None
+        i = start
+        while i < len(text):
+            ch = text[i]
+            if in_string:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_string:
+                    in_string = None
+            elif ch in ('"', "'"):
+                in_string = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+            i += 1
+        block = text[start:end]
+        for m in re.finditer(r'create\(\s*["\']([^"\']+)["\']\s*\)', block):
+            name = m.group(1)
+            if name not in flavors:
+                flavors.append(name)
+        if not flavors:
+            for m in re.finditer(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\{", block, re.M):
+                name = m.group(1)
+                if name not in ("create", "getByName", "maybeCreate") and name not in flavors:
+                    flavors.append(name)
+    return flavors
+
+
+def build_choices(project: Path, kind: str, flavor: Optional[str] = None) -> Dict[str, object]:
+    display = project.parent.name if kind == "android" and project.name == "android" else project.name
+    if kind == "mac":
+        options = [
+            {"value": "--no-open", "label": "--no-open", "description": "构建成功后不自动打开应用"},
+            {"value": "--dry-run", "label": "--dry-run", "description": "只预览将执行的步骤，不实际构建或安装"},
+        ]
+        flavors: List[str] = []
+    else:
+        options = [
+            {"value": "release", "label": "release", "description": "构建 release 版本（默认 debug）"},
+            {"value": "clean", "label": "clean", "description": "构建前先执行 Gradle clean"},
+            {"value": "--no-launch", "label": "--no-launch", "description": "安装后不自动启动应用"},
+            {"value": "--dry-run", "label": "--dry-run", "description": "只预览将执行的步骤，不实际构建或安装"},
+        ]
+        flavors = list_flavors(project)
+    return {
+        "project": display,
+        "path": str(project),
+        "kind": kind,
+        "flavors": flavors,
+        "options": options,
+    }
+
+
 def format_size(size: int) -> str:
     if size >= 1024 * 1024:
         return f"{size / (1024 * 1024):.1f} MB"
@@ -909,6 +981,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--open", dest="open_after", action="store_true", default=True, help="macOS：构建成功后打开应用（默认）。")
     parser.add_argument("--no-open", dest="open_after", action="store_false", help="macOS：构建成功后不自动打开应用。")
     parser.add_argument("--list", action="store_true", help="列出当前工作区可安装的项目。")
+    parser.add_argument("--choices", action="store_true", help="以 JSON 输出当前项目适用的可选参数和 flavor（供 /install 生成交互选项）。")
     parser.add_argument("--version", action="version", version=f"install {VERSION}")
     return parser.parse_args(argv)
 
@@ -932,6 +1005,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         positionals, is_release, do_clean = parse_action_args(args.positionals)
         build_type = "release" if is_release else "debug"
         project, kind, flavor = resolve_target(positionals, cwd)
+
+        if args.choices:
+            print(json.dumps(build_choices(project, kind, flavor), ensure_ascii=False, indent=2), flush=True)
+            return 0
 
         if kind == "mac":
             if flavor:
