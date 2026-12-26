@@ -19,6 +19,7 @@ import argparse
 import fnmatch
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 VERSION = "0.1.0"
 DEFAULT_MAX_FILE_MB = 10
+DEFAULT_NETWORK_TIMEOUT = 30  # git fetch/push 超时秒数，可用 SHIP_NETWORK_TIMEOUT 覆盖
 MAX_PUSH_RETRIES = 1  # 推送被拒（远端刚有新提交）时，最多重新 fetch + rebase 再推一次
 
 
@@ -69,10 +71,25 @@ def _decode(data) -> str:
     return data
 
 
-def run_capture(cmd: Sequence[str], cwd: Path, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_capture(
+    cmd: Sequence[str],
+    cwd: Path,
+    env: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
+) -> subprocess.CompletedProcess:
     """运行命令并捕获输出（不抛异常，由调用方检查 returncode）。"""
-    return subprocess.run(
-        list(cmd),
+    cmd_list = list(cmd)
+    common = dict(
         cwd=str(cwd),
         env=env,
         stdout=subprocess.PIPE,
@@ -81,14 +98,54 @@ def run_capture(cmd: Sequence[str], cwd: Path, env: Optional[Dict[str, str]] = N
         encoding="utf-8",
         errors="replace",
     )
+    if timeout is None:
+        return subprocess.run(cmd_list, **common)
+
+    popen_kwargs: Dict[str, object] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd_list, **common, **popen_kwargs)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+        timeout_note = f"命令超时（{timeout:g} 秒）"
+        stderr = f"{stderr.rstrip()}\n{timeout_note}" if stderr else timeout_note
+        return subprocess.CompletedProcess(cmd_list, 124, stdout, stderr)
+    return subprocess.CompletedProcess(cmd_list, proc.returncode, stdout, stderr)
 
 
-def git(root: Path, *args: str, check: bool = True, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
-    proc = run_capture(["git", *args], cwd=root, env=env)
+def git(
+    root: Path,
+    *args: str,
+    check: bool = True,
+    env: Optional[Dict[str, str]] = None,
+    timeout: Optional[float] = None,
+) -> subprocess.CompletedProcess:
+    proc = run_capture(["git", *args], cwd=root, env=env, timeout=timeout)
     if check and proc.returncode != 0:
         detail = (_decode(proc.stderr) or _decode(proc.stdout)).strip()
         raise ShipError(f"git {' '.join(args)} 失败（exit {proc.returncode}）：{detail}")
     return proc
+
+
+def network_timeout() -> float:
+    raw = os.environ.get("SHIP_NETWORK_TIMEOUT", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            warn(f"SHIP_NETWORK_TIMEOUT={raw!r} 无效，使用默认值 {DEFAULT_NETWORK_TIMEOUT} 秒")
+    return float(DEFAULT_NETWORK_TIMEOUT)
 
 
 def _show_process_failure(proc: subprocess.CompletedProcess) -> None:
@@ -337,12 +394,14 @@ def push_branch(root: Path, remote: str, branch: str) -> str:
     """fetch + 必要时 rebase + push。返回推送结果描述。"""
     remote_ref = f"refs/remotes/{remote}/{branch}"
 
+    timeout = network_timeout()
+
     def sync() -> None:
-        proc = git(root, "fetch", remote, check=False)
+        proc = git(root, "fetch", remote, check=False, timeout=timeout)
         if proc.returncode != 0:
             _show_process_failure(proc)
             raise ShipError(
-                f"git fetch {remote} 失败（网络或凭证问题）。提交已保留在本地；"
+                f"git fetch {remote} 失败（网络或凭证问题，超时 {timeout:g} 秒）。提交已保留在本地；"
                 "打开 VPN 或恢复网络后可运行 ship.py --retry-push 重试推送。"
             )
         has_remote_branch = git(root, "rev-parse", "--verify", "--quiet", remote_ref, check=False).returncode == 0
@@ -354,7 +413,7 @@ def push_branch(root: Path, remote: str, branch: str) -> str:
     sync()
     last_err = ""
     for attempt in range(MAX_PUSH_RETRIES + 1):
-        proc = git(root, "push", "--set-upstream", remote, f"HEAD:{branch}", check=False)
+        proc = git(root, "push", "--set-upstream", remote, f"HEAD:{branch}", check=False, timeout=timeout)
         if proc.returncode == 0:
             return f"已推送到 {remote}/{branch}"
         last_err = _decode(proc.stderr) or _decode(proc.stdout)
