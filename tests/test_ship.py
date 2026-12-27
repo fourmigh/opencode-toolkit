@@ -319,6 +319,9 @@ class ShipTestCase(unittest.TestCase):
         self.assertIn("question", install_text)
         self.assertIn("multiple", install_text)
         self.assertIn("--choices", install_text)
+        self.assertIn("等待设备连接", install_text)
+        self.assertIn("已连接设备，重试安装", install_text)
+        self.assertIn("结束，不再安装", install_text)
         self.assertEqual(install_py.read_bytes(), (REPO_ROOT / "tools" / "install.py").read_bytes())
 
         proc = run([sys.executable, str(INSTALL), "--uninstall", "--config-dir", str(cfg)], cwd=REPO_ROOT)

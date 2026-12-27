@@ -155,6 +155,7 @@ python "%USERPROFILE%\.config\opencode\tools\install.py"
 - 可选参数用 `question` 弹**多选**：只输入 `/install`（或只写了项目名）且 JSON 的 `options` 非空时，弹出「构建选项」多选（Android：`release`、`clean`、`--no-launch`、`--dry-run`；macOS / Web：`--no-open`、`--dry-run`）。**第一项固定为“默认（不附加参数）”**——OpenCode 的 question 弹窗只有 `label` / `description`，不支持预选默认项、也不支持选项联动，而多选必须至少勾一项才能提交，所以默认项只能由用户点一下；只勾默认项 = 不附加任何参数，**同时勾了其它参数时忽略默认项**，以其它参数为准。命令模板在汇报时会提示本项目支持的可选参数。
 - 参数也可以直接写在命令里（如 `/install --no-open`、`/install release clean`、`/install Metro3D --dry-run`）：已经写明的参数原样采用，**不再弹「构建选项」多选**，想跳过弹窗就这样写。
 - 存在多个 flavor 且用户没指定 flavor 时，在同一个 `question` 调用里再弹一个 **单选**（`不指定` 为默认变体）；多台 Android 设备时同样用单选弹设备序列号。
+- Android 安装时没有可用设备/设备断开，`/install` 会像 `/ship` 推送失败那样用 `question` 暂停等待：提示连接设备并授权调试，等你点击“已连接设备，重试安装”后才重新执行；再次失败继续停住，只有选择“结束，不再安装”才结束，关闭弹窗只暂停不会自动重试或结束。
 - 脚本提供只读的 `--choices` 选项（输出当前项目适用的参数与 flavor 的 JSON），供 `/install` 生成上述交互选项。
 
 ### install.py 选项
