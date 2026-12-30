@@ -8,7 +8,7 @@
 
 | 命令 | 工具 | 说明 |
 |---|---|---|
-| `/ship` | `tools/ship.py` | 一条命令完成提交并推送：检查改动 → 跑仓库检查（`.ship/check.py`）→ 生成提交信息 → `git add -A` → commit → fetch/rebase → push |
+| `/ship` | `tools/ship.py` | 一条命令完成提交并推送（在全新临时子会话中运行）：检查改动 → 跑仓库检查（`.ship/check.py`）→ 生成提交信息并确认 → `git add -A` → commit → fetch/rebase → push |
 | `/install` | `tools/install.py` | 构建并安装当前会话的项目：macOS 应用（`app.json`）调用 `AppInstaller.app` 安装到 `apps/` 并打开；Android 工程（Gradle wrapper）构建 APK、`adb install` 到设备并启动；Web 单文件页面（`web.json` 或 `<项目名>.html`）可选构建后用系统默认浏览器打开 |
 
 ## 安装
@@ -73,6 +73,8 @@ python install.py         # Windows（或 py -3 install.py）
 ```
 
 AI 会先看 `git status` / `git diff` 和最近提交风格，生成一条中文推荐提交信息（首行概括，必要时正文用列表），然后用 `question` 工具弹出单选让用户确认：第一项直接使用推荐信息，第二项“自己填写”可输入自己的提交信息或修改要求（输入修改要求时 AI 会改完再确认一次；关闭弹窗即取消）。确认后才调用 `ship.py`，脚本负责真正碰 git 的部分。
+
+`/ship` 命令模板设置了 `subagent: true`，每次都在**全新临时子会话**中执行，不继承当前长对话上下文；工作区没有改动时直接回复并结束，不生成提交信息、不弹确认、不调用 `ship.py`。推送成功后先给出结果摘要，再运行 `tools/session_cleanup.py` 安排倒计时（默认约 20 秒，可用 `SHIP_SESSION_KEEP_SECONDS` 调整）自动删除本次临时子会话；倒计时从最终回复送达后开始，期间在子会话里回复任意内容会取消删除并保留会话。**失败/未推送**（检查失败、rebase 冲突、推送失败等待 VPN、选择结束不推送、取消提交、无改动）一律不删除，子会话保留等待新指令或手动 `opencode session delete <会话ID>`。
 
 也可以不经过 AI，直接在终端运行引擎：
 
@@ -209,10 +211,11 @@ sys.exit(subprocess.run([sys.executable, "-m", "unittest"]).returncode)
 ```
 opencode-toolkit/
 ├── commands/
-│   ├── ship.md            # /ship 提示词模板（含 {{SHIP_CMD}} 占位符）
+│   ├── ship.md            # /ship 提示词模板（含 {{SHIP_CMD}} / {{SESSION_CLEANUP_CMD}} 占位符）
 │   └── install.md         # /install 提示词模板（含 {{INSTALL_CMD}} 占位符）
 ├── tools/
 │   ├── ship.py            # 提交推送引擎（可独立使用）
+│   ├── session_cleanup.py # /ship 成功后临时子会话倒计时自动清理
 │   └── install.py         # 构建安装引擎（Mac 应用 / Android / Web 单文件页面，可独立使用）
 ├── install.py             # 跨平台安装/卸载器
 ├── install.sh             # 一键引导安装（macOS / Linux）
@@ -220,6 +223,7 @@ opencode-toolkit/
 ├── install.bat            # Windows 双击入口（调用 install.ps1）
 ├── tests/
 │   ├── test_ship.py       # ship 与工具集安装器测试
+│   ├── test_session_cleanup.py # 临时子会话倒计时清理测试
 │   ├── test_install.py    # install 引擎测试（假 adb/gradle 工具链、Web 单文件项目）
 │   └── test_bootstrap.py  # 一键引导脚本测试（本地临时 Git 仓库）
 ├── .ship/
@@ -234,7 +238,7 @@ opencode-toolkit/
 python3 -m unittest discover -s tests -v
 ```
 
-测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`；以及 Web 单文件项目识别（`<项目名>.html` / `web.json`，只有 `index.html` 不算）、`--choices` / `--list`、`--dry-run` 不构建不打开、`web.json` 构建命令替换、构建后打开与 `--no-open`、构建失败中止、入口缺失 / 非法清单 / 入口越界报错、拒绝 Android 专用参数、各平台打开命令；以及 `install.sh` / `install.ps1` / `install.bat` 的克隆安装、更新、卸载和错误目录保护。
+测试覆盖：首次提交自动建立 upstream 并推送、无改动报错、钩子失败中止且不暂存、钩子收到的文件列表与 `SHIP_DRY_RUN`、敏感文件/`.env`/超大文件拦截、`--dry-run`、提交信息文件、detached HEAD、分支不符、`--no-push`、落后远端时 rebase 后推送、安装与卸载；以及 `/install` 的项目自动识别（当前目录/子目录/嵌套 `android/`）、flavor/release/clean 解析、设备解析（含带空格 mDNS 序列号）、多设备提示、APK 定位与歧义报错、假工具链端到端流程和 macOS 分支的 `--no-open`；以及 Web 单文件项目识别（`<项目名>.html` / `web.json`，只有 `index.html` 不算）、`--choices` / `--list`、`--dry-run` 不构建不打开、`web.json` 构建命令替换、构建后打开与 `--no-open`、构建失败中止、入口缺失 / 非法清单 / 入口越界报错、拒绝 Android 专用参数、各平台打开命令；以及 `session_cleanup.py` 的等待会话空闲、倒计时删除、新消息/重新变忙取消删除、超时保留、后台脱离启动；以及 `install.sh` / `install.ps1` / `install.bat` 的克隆安装、更新、卸载和错误目录保护。
 
 ### 新增工具
 

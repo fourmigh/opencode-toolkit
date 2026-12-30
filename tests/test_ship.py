@@ -292,16 +292,25 @@ class ShipTestCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         ship_md = cfg / "commands" / "ship.md"
         ship_py = cfg / "tools" / "ship.py"
+        cleanup_py = cfg / "tools" / "session_cleanup.py"
         install_md = cfg / "commands" / "install.md"
         install_py = cfg / "tools" / "install.py"
         self.assertTrue(ship_md.is_file())
         self.assertTrue(ship_py.is_file())
+        self.assertTrue(cleanup_py.is_file())
         self.assertTrue(install_md.is_file())
         self.assertTrue(install_py.is_file())
         text = ship_md.read_text(encoding="utf-8")
         self.assertNotIn("{{SHIP_CMD}}", text)
+        self.assertNotIn("{{SESSION_CLEANUP_CMD}}", text)
         self.assertIn("ship.py", text)
+        self.assertIn("session_cleanup.py", text)
         self.assertIn("$ARGUMENTS", text)
+        self.assertIn("subagent: true", text)
+        self.assertIn("agent: build", text)
+        self.assertIn("工作区没有可提交的改动", text)
+        self.assertIn("本次临时会话将在约 20 秒后自动关闭", text)
+        self.assertIn("失败/未推送时一律保留本次临时会话", text)
         self.assertIn("question", text)
         self.assertIn("确认提交信息", text)
         self.assertIn("使用推荐提交信息", text)
@@ -312,6 +321,7 @@ class ShipTestCase(unittest.TestCase):
         self.assertIn("已打开 VPN，重试推送", text)
         self.assertIn("结束，不再推送", text)
         self.assertEqual(ship_py.read_bytes(), SHIP.read_bytes())
+        self.assertEqual(cleanup_py.read_bytes(), (REPO_ROOT / "tools" / "session_cleanup.py").read_bytes())
         install_text = install_md.read_text(encoding="utf-8")
         self.assertNotIn("{{INSTALL_CMD}}", install_text)
         self.assertIn("install.py", install_text)
@@ -328,6 +338,7 @@ class ShipTestCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(ship_md.exists())
         self.assertFalse(ship_py.exists())
+        self.assertFalse(cleanup_py.exists())
         self.assertFalse(install_md.exists())
         self.assertFalse(install_py.exists())
         self.assertTrue((cfg / "service.json").exists())  # 不碰其它配置

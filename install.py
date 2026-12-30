@@ -22,10 +22,16 @@ from typing import List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent
 SHIP_PLACEHOLDER = "{{SHIP_CMD}}"
+SESSION_CLEANUP_PLACEHOLDER = "{{SESSION_CLEANUP_CMD}}"
 INSTALL_PLACEHOLDER = "{{INSTALL_CMD}}"
 COMMAND_PLACEHOLDERS = {
-    "ship.md": SHIP_PLACEHOLDER,
-    "install.md": INSTALL_PLACEHOLDER,
+    "ship.md": {
+        SHIP_PLACEHOLDER: "ship.py",
+        SESSION_CLEANUP_PLACEHOLDER: "session_cleanup.py",
+    },
+    "install.md": {
+        INSTALL_PLACEHOLDER: "install.py",
+    },
 }
 
 
@@ -84,9 +90,12 @@ def install(config_dir: Path, link: bool) -> int:
     tools_dst.mkdir(parents=True, exist_ok=True)
     commands_dst.mkdir(parents=True, exist_ok=True)
 
+    tool_names = sorted({
+        script for mapping in COMMAND_PLACEHOLDERS.values() for script in mapping.values()
+    })
     tool_cmds = {
-        name: detect_tool_cmd(tools_dst / f"{name[:-3]}.py")
-        for name in COMMAND_PLACEHOLDERS
+        script: detect_tool_cmd(tools_dst / script)
+        for script in tool_names
     }
 
     tool_files = sorted(tools_src.glob("*.py"))
@@ -114,9 +123,10 @@ def install(config_dir: Path, link: bool) -> int:
     for src in command_files:
         dest = commands_dst / src.name
         text = src.read_text(encoding="utf-8")
-        placeholder = COMMAND_PLACEHOLDERS.get(src.name)
-        if placeholder:
-            text = text.replace(placeholder, tool_cmds[src.name])
+        mapping = COMMAND_PLACEHOLDERS.get(src.name)
+        if mapping:
+            for placeholder, script in mapping.items():
+                text = text.replace(placeholder, tool_cmds[script])
         _remove_existing(dest)
         with open(dest, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
@@ -124,11 +134,11 @@ def install(config_dir: Path, link: bool) -> int:
 
     print()
     print("[install] 完成。")
-    for name in sorted(tool_cmds):
-        print(f"[install] 命令前缀：{tool_cmds[name]}")
+    for script in sorted(tool_cmds):
+        print(f"[install] 命令前缀（{script}）：{tool_cmds[script]}")
     print("[install] 在 OpenCode 里输入 /ship 功能说明 或 /install 即可使用；")
-    print(f"[install] 终端直跑：{tool_cmds['ship.md']} --help")
-    print(f"[install]          {tool_cmds['install.md']} --help")
+    print(f"[install] 终端直跑：{tool_cmds['ship.py']} --help")
+    print(f"[install]          {tool_cmds['install.py']} --help")
     print("[install] 修改仓库后重新运行 python install.py 即可更新。")
     return 0
 
