@@ -5,9 +5,9 @@
 默认行为：
   1. 立即启动脱离终端的后台 worker 并返回，不阻塞 AI 生成最终回复；
   2. worker 等待当前会话这一轮结束（进入 idle）；
-  3. 开始倒计时（默认 20 秒，可用 SHIP_SESSION_KEEP_SECONDS 调整）；
-  4. 倒计时期间会话收到新消息或重新变忙 → 取消删除，保留会话；
-  5. 倒计时结束仍无新活动 → 执行 `opencode session delete <sessionID>`。
+  3. 留一个很短的安全缓冲（默认 2 秒，可用 SHIP_SESSION_KEEP_SECONDS 调整）；
+  4. 缓冲期间会话收到新消息或重新变忙 → 取消删除，保留会话；
+  5. 缓冲结束仍无新活动 → 执行 `opencode session delete <sessionID>`。
 
 只使用 Python 标准库，支持 macOS / Windows / Linux，Python 3.9+。
 """
@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-DEFAULT_DELAY = 20.0
+DEFAULT_DELAY = 2.0
 POLL_INTERVAL = 1.0
 IDLE_TIMEOUT = 300.0
 MAX_CONSECUTIVE_ERRORS = 3
